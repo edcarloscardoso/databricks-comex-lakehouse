@@ -1,0 +1,49 @@
+resources:
+  jobs:
+    bronze_ingestion_job:
+      name: "[${bundle.target}] Comex Lakehouse - 01 Bronze Ingestion (MDIC)"
+      description: >
+        Pipeline multi-task Serverless da Camada Bronze: lê arquivos brutos do MDIC
+        aterrissados no Unity Catalog Volume e executa ingestão incremental em paralelo
+        com Auto Loader (fatos EXP/IMP) e COPY INTO (18 dimensões auxiliares), seguido
+        de validação automatizada (Smoke Test + Query Analysis).
+      environments:
+        - environment_key: serverless_default
+          spec:
+            client: "2"
+      tasks:
+        - task_key: ingest_fatos_autoloader
+          description: "Ingestão incremental das fatos EXP e IMP na Bronze usando Auto Loader (cloudFiles)."
+          environment_key: serverless_default
+          notebook_task:
+            notebook_path: ../src/bronze/02_ingest_fatos_autoloader.py
+            base_parameters:
+              catalog_name: ${var.catalog_name}
+              schema_prefix: ${var.schema_prefix}
+              volume_name: ${var.volume_name}
+
+        - task_key: ingest_dimensoes_copy_into
+          description: "Ingestão incremental das 18 dimensões auxiliares do MDIC na Bronze usando COPY INTO."
+          environment_key: serverless_default
+          notebook_task:
+            notebook_path: ../src/bronze/03_ingest_dimensoes_copy_into.py
+            base_parameters:
+              catalog_name: ${var.catalog_name}
+              schema_prefix: ${var.schema_prefix}
+              volume_name: ${var.volume_name}
+
+        - task_key: validate_bronze_layer
+          description: "Smoke test automatizado das 20 tabelas Bronze (2 fatos + 18 dimensões) + Query Analysis."
+          depends_on:
+            - task_key: ingest_fatos_autoloader
+            - task_key: ingest_dimensoes_copy_into
+          environment_key: serverless_default
+          notebook_task:
+            notebook_path: ../src/bronze/04_validate_bronze_layer.py
+            base_parameters:
+              catalog_name: ${var.catalog_name}
+              schema_prefix: ${var.schema_prefix}
+      tags:
+        project: comex_lakehouse
+        layer: bronze
+        certification: data_engineer_associate

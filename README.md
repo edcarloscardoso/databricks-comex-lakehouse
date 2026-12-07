@@ -23,11 +23,17 @@ flowchart LR
 databricks-comex-lakehouse/
 ├── databricks.yml                          # Definição do Bundle, variáveis e targets (dev/prod)
 ├── resources/
-│   └── setup_unity_catalog_job.yml         # Lakeflow Job Serverless para provisionar Unity Catalog
+│   ├── setup_unity_catalog_job.yml         # Lakeflow Job Serverless para provisionar Unity Catalog
+│   └── bronze_ingestion_job.yml            # Lakeflow Job Multi-Task: Auto Loader + COPY INTO + Smoke Test
+├── scripts/
+│   └── load_mdic_to_volume.py              # Extrator externo (MDIC HTTPS -> Unity Catalog Volume via CLI)
 └── src/
     ├── setup/
     │   └── 00_setup_unity_catalog.py       # Notebook idempotente: schemas Medallion + Volume
-    ├── bronze/                             # Episódio 2: Ingestão Incremental (Auto Loader / COPY INTO)
+    ├── bronze/                             # Episódio 2: Auto Loader (Fatos) + COPY INTO (18 Dimensões) + Validação
+    │   ├── 02_ingest_fatos_autoloader.py
+    │   ├── 03_ingest_dimensoes_copy_into.py
+    │   └── 04_validate_bronze_layer.py
     ├── silver/                             # Episódios 4 e 5: Transformações + DLT Expectations
     └── gold/                               # Episódio 6: Tabelas Analíticas + Databricks SQL
 ```
@@ -39,7 +45,7 @@ databricks-comex-lakehouse/
 | Episódio | Tema | Domínios da Prova | Status |
 | :---: | :--- | :--- | :---: |
 | **01** | Setup Profissional: Databricks CLI, OAuth, DABs & Unity Catalog | Lakehouse Platform, Production Pipelines, Governance | Concluído |
-| **02** | Ingestão Incremental na Bronze (Auto Loader vs `COPY INTO`) | Incremental Data Processing, ELT | Planejado |
+| **02** | Ingestão Incremental na Bronze (Auto Loader vs `COPY INTO`) | Incremental Data Processing, ELT | Concluído |
 | **03** | Deep Dive no Delta Lake (ACID, Time Travel, `MERGE`, Liquid Clustering) | Lakehouse Platform | Planejado |
 | **04** | Camada Silver com PySpark & Spark SQL (Joins, Views, UDFs) | ELT with Spark SQL & Python | Planejado |
 | **05** | Pipelines Declarativos (DLT) & Data Quality (*Expectations*) | Incremental Data Processing | Planejado |
@@ -86,6 +92,31 @@ Após a execução, verifique no **Catalog Explorer** do Databricks os schemas c
 - `workspace.comex_dev_bronze`
 - `workspace.comex_dev_silver`
 - `workspace.comex_dev_gold`
+
+---
+
+## Como Executar o Episódio 2 (Ingestão Incremental na Bronze)
+
+Por segurança, o compute Serverless do **Databricks Free Edition** bloqueia saída (egresso) para domínios públicos arbitrários na internet (ex.: `balanca.mdic.gov.br`), assim como ambientes corporativos com *Serverless Egress Control*. Por isso adotamos uma **arquitetura desacoplada de mercado**:
+
+1. **Extrator externo ([scripts/load_mdic_to_volume.py](scripts/load_mdic_to_volume.py)):** baixa os CSVs oficiais do MDIC (`EXP_<ANO>.csv`, `IMP_<ANO>.csv` e todas as **18 tabelas auxiliares únicas**) com verificação TLS completa (CA intermediária GlobalSign/SERPRO) e envia para o **Unity Catalog Volume** via Databricks Files API (`databricks fs cp`).
+2. **Lakeflow Job Serverless (`bronze_ingestion_job`):** lê exclusivamente do Volume em **3 tasks** (fan-out paralelo + fan-in):
+   - **`ingest_fatos_autoloader`** *(em paralelo)*: ingere Exportações e Importações em `bronze_exportacoes` e `bronze_importacoes` com **Auto Loader (`cloudFiles`)** + `trigger(availableNow=True)` + `_rescued_data` + `_metadata`.
+   - **`ingest_dimensoes_copy_into`** *(em paralelo)*: ingere todas as **18 dimensões auxiliares (`bronze_dim_*`)** com **`COPY INTO`** idempotente em SQL.
+   - **`validate_bronze_layer`**: executa smoke test automatizado das **20 tabelas Bronze** + auditoria por ano + `EXPLAIN FORMATTED` (Narrow vs Wide).
+
+```bash
+# 1. Baixar ano 2024 + 18 dimensões do MDIC e enviar ao Unity Catalog Volume
+python3 scripts/load_mdic_to_volume.py --years 2024
+
+# 2. Deploy e 1ª execução do Job Bronze (2024 + 18 dimensões)
+databricks bundle deploy -t dev
+databricks bundle run bronze_ingestion_job -t dev
+
+# 3. Teste de carga incremental: envia só 2025 para o Volume e reexecuta (sem duplicar 2024!)
+python3 scripts/load_mdic_to_volume.py --years 2024,2025
+databricks bundle run bronze_ingestion_job -t dev
+```
 
 ---
 

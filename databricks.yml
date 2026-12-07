@@ -14,6 +14,9 @@ variables:
   volume_name:
     description: "Nome do Managed Volume para aterrissagem dos CSVs brutos do MDIC (Comex Stat)."
     default: mdic_landing
+  mdic_years:
+    description: "Anos de Exportação/Importação do MDIC a baixar (separados por vírgula, ex: 2024 ou 2024,2025)."
+    default: "2024"
 
 targets:
   dev:

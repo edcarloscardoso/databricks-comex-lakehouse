@@ -5,6 +5,7 @@ description = "Projeto Medallion Lakehouse no Databricks usando dados públicos 
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "certifi>=2024.0.0",
     "requests>=2.32.0",
 ]
 
